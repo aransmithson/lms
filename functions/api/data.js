@@ -8,12 +8,9 @@ export async function onRequestGet({ env }) {
     const index = await getListsIndex(env);
     const knownItems = await getKnownItems(env);
 
-    // Reconstruct full list data for backwards compatibility
-    const lists = [];
-    for (const item of index) {
-      const list = await getList(env, item.id);
-      if (list) lists.push(list);
-    }
+    // Reconstruct full list data for backwards compatibility in parallel
+    const fetched = await Promise.all(index.map(item => getList(env, item.id)));
+    const lists = fetched.filter(Boolean);
 
     return Response.json({ lists, knownItems });
   } catch (err) {

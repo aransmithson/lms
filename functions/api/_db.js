@@ -97,7 +97,7 @@ export async function getList(env, listId) {
 }
 
 // Smart merge list update to prevent overwriting concurrent changes
-export async function saveList(env, incomingList, { role } = {}) {
+export async function saveList(env, incomingList, { role, forceReset = false } = {}) {
   if (!env.OURSHOP_KV) throw new Error('OURSHOP_KV not bound');
   await ensureMigrated(env);
 
@@ -109,11 +109,22 @@ export async function saveList(env, incomingList, { role } = {}) {
     try {
       const existing = JSON.parse(existingRaw);
       const existingItems = Array.isArray(existing.items) ? existing.items : [];
-      const incomingItems = Array.isArray(incomingList.items) ? incomingList.items : [];
+      const hasIncomingItems = Array.isArray(incomingList.items);
 
-      if (role === 'shopper') {
-        // Shopper in store: updates checked and skipped states on items.
-        // We preserve any new items that editor might have added concurrently at home!
+      if (!hasIncomingItems) {
+        // Metadata-only update (e.g. archive/restore/rename from list index summary).
+        // Preserve existing items and meal plan fields so we never wipe items.
+        const { totalItems, doneItems, skippedItems, ...metadataPatch } = incomingList;
+        finalList = {
+          ...existing,
+          ...metadataPatch,
+          items: existingItems,
+          updatedAt: Date.now()
+        };
+      } else if (role === 'shopper') {
+        // Shopper in store: updates checked/skipped states and shopDone status.
+        // Preserve editor's concurrent additions, renames, archive state, and meal plan.
+        const incomingItems = incomingList.items;
         const incomingMap = new Map(incomingItems.map(i => [i.id, i]));
         const mergedItems = existingItems.map(ext => {
           const inc = incomingMap.get(ext.id);
@@ -124,10 +135,35 @@ export async function saveList(env, incomingList, { role } = {}) {
         });
 
         // Also if shopper added any item, keep it
+        const existingIds = new Set(existingItems.map(ext => ext.id));
         incomingItems.forEach(inc => {
-          if (!existingItems.some(ext => ext.id === inc.id)) {
+          if (!existingIds.has(inc.id)) {
             mergedItems.push(inc);
           }
+        });
+
+        finalList = {
+          ...existing,
+          shopDone: incomingList.shopDone !== undefined ? Boolean(incomingList.shopDone) : Boolean(existing.shopDone),
+          shopDoneAt: incomingList.shopDoneAt !== undefined ? incomingList.shopDoneAt : (existing.shopDoneAt || null),
+          items: mergedItems,
+          updatedAt: Date.now()
+        };
+      } else {
+        // Editor: preserve checked/skipped status from shopper if item is in both
+        // unless forceReset is explicitly requested (e.g. reopening a finished shop).
+        const incomingItems = incomingList.items;
+        const existingMap = new Map(existingItems.map(e => [e.id, e]));
+        const mergedItems = incomingItems.map(inc => {
+          const ext = existingMap.get(inc.id);
+          if (!forceReset && ext) {
+            const checked = Boolean(inc.checked) || Boolean(ext.checked);
+            const skipped = Boolean(inc.skipped) || Boolean(ext.skipped);
+            if (checked !== Boolean(inc.checked) || skipped !== Boolean(inc.skipped)) {
+              return { ...inc, checked, skipped };
+            }
+          }
+          return inc;
         });
 
         finalList = {
@@ -136,30 +172,21 @@ export async function saveList(env, incomingList, { role } = {}) {
           items: mergedItems,
           updatedAt: Date.now()
         };
-      } else {
-        // Editor: preserve checked status from shopper if item is in both
-        const incomingMap = new Map(incomingItems.map(i => [i.id, i]));
-        const mergedItems = incomingItems.map(inc => {
-          const ext = existingItems.find(e => e.id === inc.id);
-          if (ext && ext.checked && !inc.checked) {
-            // Keep shopper's tick if editor hasn't explicitly reset
-            return { ...inc, checked: ext.checked, skipped: ext.skipped };
-          }
-          return inc;
-        });
-
-        finalList = {
-          ...incomingList,
-          items: mergedItems,
-          updatedAt: Date.now()
-        };
       }
     } catch (err) {
       console.error('Merge error, using incoming list:', err);
-      finalList = { ...incomingList, updatedAt: Date.now() };
+      finalList = {
+        ...incomingList,
+        items: Array.isArray(incomingList.items) ? incomingList.items : [],
+        updatedAt: Date.now()
+      };
     }
   } else {
-    finalList = { ...incomingList, updatedAt: Date.now() };
+    finalList = {
+      ...incomingList,
+      items: Array.isArray(incomingList.items) ? incomingList.items : [],
+      updatedAt: Date.now()
+    };
   }
 
   // Save the atomic list

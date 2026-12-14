@@ -18,16 +18,18 @@ export async function onRequestPost({ request, env }) {
 
     if (Array.isArray(body.items)) {
       current = body.items;
-    } else if (body.item && body.item.name) {
+    } else if (body.item && typeof body.item.name === 'string') {
       const name = body.item.name.trim();
-      const aisle = body.item.aisle || 'General';
-      const idx = current.findIndex(i => (typeof i === 'object' ? i.name : i).toLowerCase() === name.toLowerCase());
-      if (idx >= 0) {
-        current[idx] = { name, aisle };
-      } else {
-        current.push({ name, aisle });
-        current.sort((a, b) => (a.name || a).localeCompare(b.name || b));
-        if (current.length > 500) current.shift();
+      if (name) {
+        const aisle = body.item.aisle || 'General';
+        const idx = current.findIndex(i => (typeof i === 'object' ? i.name : i).toLowerCase() === name.toLowerCase());
+        if (idx >= 0) {
+          current[idx] = { name, aisle };
+        } else {
+          current.push({ name, aisle });
+          current.sort((a, b) => (a.name || a).localeCompare(b.name || b));
+          if (current.length > 500) current.shift();
+        }
       }
     }
 

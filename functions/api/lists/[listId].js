@@ -16,7 +16,7 @@ export async function onRequestGet({ params, env }) {
   }
 }
 
-// POST or PUT /api/lists/:listId — atomic save with smart conflict resolution
+// POST, PUT, or PATCH /api/lists/:listId — atomic save with smart conflict resolution
 export async function onRequestPost(context) {
   return handleUpdate(context);
 }
@@ -25,10 +25,19 @@ export async function onRequestPut(context) {
   return handleUpdate(context);
 }
 
+export async function onRequestPatch(context) {
+  return handleUpdate(context);
+}
+
 async function handleUpdate({ params, request, env }) {
   const { listId } = params;
   try {
-    const body = await request.json();
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     const incomingList = body.list || body;
     if (!incomingList || typeof incomingList !== 'object') {
       return Response.json({ error: 'Invalid payload' }, { status: 400 });
@@ -36,8 +45,9 @@ async function handleUpdate({ params, request, env }) {
 
     incomingList.id = listId;
     const role = body.role || (body.list && body.list.role) || 'editor';
+    const forceReset = Boolean(body.forceReset);
 
-    const saved = await saveList(env, incomingList, { role });
+    const saved = await saveList(env, incomingList, { role, forceReset });
     return Response.json({ ok: true, list: saved });
   } catch (err) {
     return Response.json({ error: 'Failed to update list', detail: err.message }, { status: 500 });
